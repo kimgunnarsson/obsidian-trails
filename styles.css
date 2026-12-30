@@ -1,0 +1,321 @@
+.workspace-leaf-content[data-type='trails'] .view-content.trails {
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+	overflow: hidden;
+}
+
+.trails-explore {
+	flex: 1 1 0;
+	min-height: 0;
+	padding: var(--size-4-3);
+	overflow-y: auto;
+}
+
+.trails-tray {
+	flex: 0 1 auto;
+	max-height: 45%;
+	/* The status bar lies over the corner. */
+	padding: 0 var(--size-4-3) var(--size-4-8);
+	overflow-y: auto;
+	border-top: var(--border-width) solid var(--background-modifier-border);
+	background: var(--background-primary);
+}
+
+.trails-message {
+	margin: var(--size-4-2) 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.trails button.trails-link,
+.trails button.trails-step,
+.trails button.trails-more {
+	height: auto;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	text-align: start;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	cursor: var(--cursor-link);
+}
+
+.trails button.trails-link {
+	flex: 1 1 auto;
+	justify-content: flex-start;
+	min-width: 0;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+}
+
+.trails button.trails-link:hover,
+.trails button.trails-step:hover,
+.trails button.trails-more:hover {
+	color: var(--text-accent);
+}
+
+.trails button.trails-link.is-missing {
+	color: var(--text-muted);
+	font-style: italic;
+}
+
+.trails button.trails-step,
+.trails button.trails-more,
+.trails-arrow {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.trails-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-2-2) var(--size-2-3);
+	margin-bottom: var(--size-4-2);
+}
+
+.trails-passage > span {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.trails button.trails-icon.is-collected {
+	color: var(--text-accent);
+}
+
+.trails button:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.trails-tray-head {
+	position: sticky;
+	top: 0;
+	padding: var(--size-4-2) 0;
+	background: var(--background-primary);
+}
+
+.trails-item {
+	padding: var(--size-4-2) 0;
+	border-top: var(--border-width) solid var(--background-modifier-border);
+}
+
+.trails-item-text {
+	font-size: var(--font-ui-small);
+	line-height: var(--line-height-tight);
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.trails-claim {
+	width: 100%;
+	resize: vertical;
+}
+
+.trails-error {
+	margin: var(--size-4-2) 0;
+	color: var(--text-error);
+	font-size: var(--font-ui-small);
+}
+
+.trails-toolbar {
+	display: flex;
+	gap: var(--size-2-1);
+	margin: 0 calc(-1 * var(--size-2-2)) var(--size-2-3);
+}
+
+.trails-focus-note,
+.trails-neighbour-head,
+.trails-group-head,
+.trails-item-foot,
+.trails-tray-title {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-1);
+}
+
+.trails-focus {
+	padding-bottom: var(--size-4-3);
+}
+
+.trails-focus-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	color: var(--text-normal);
+	font-size: var(--font-ui-medium);
+	font-weight: var(--font-semibold);
+	line-height: var(--line-height-tight);
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.trails-match {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--size-2-3);
+	margin-top: var(--size-4-2);
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.trails button.trails-topics {
+	justify-content: flex-start;
+	gap: var(--size-4-2);
+	width: 100%;
+	height: auto;
+	margin-top: var(--size-4-2);
+	padding: var(--size-4-2) var(--size-4-3);
+	text-align: start;
+	white-space: normal;
+}
+
+.trails-topics-icon,
+.trails-fold {
+	display: flex;
+	flex: none;
+	color: var(--icon-color);
+	--icon-size: var(--icon-xs);
+}
+
+.trails-group {
+	padding: var(--size-2-1) 0;
+	border-top: var(--border-width) solid var(--background-modifier-border);
+}
+
+.trails button.trails-group-toggle {
+	flex: 1 1 auto;
+	justify-content: flex-start;
+	gap: var(--size-2-2);
+	min-width: 0;
+	height: auto;
+	padding: var(--size-2-3) 0;
+	background: none;
+	box-shadow: none;
+}
+
+.trails-group-name {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+}
+
+.trails-group-toggle .trails-group-name {
+	display: inline-block;
+}
+
+.trails-group-toggle .trails-group-name::first-letter {
+	text-transform: uppercase;
+}
+
+.trails button.trails-group-toggle:hover .trails-group-name {
+	color: var(--text-normal);
+}
+
+.trails-neighbour {
+	padding: var(--size-2-2) 0 var(--size-4-2) var(--size-4-4);
+}
+
+.trails-passage {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--size-2-1);
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: var(--line-height-tight);
+}
+
+.trails-passage > span {
+	padding: var(--size-2-1) 0;
+}
+
+.trails-quote {
+	margin-top: var(--size-2-2);
+	color: var(--text-normal);
+}
+
+.trails-quote > span {
+	padding-inline-start: var(--size-4-2);
+	border-inline-start: var(--size-2-1) solid var(--background-modifier-border-hover);
+}
+
+.trails-relation {
+	font-size: var(--font-ui-smaller);
+}
+
+.trails button.trails-icon {
+	flex: none;
+	height: auto;
+	padding: var(--size-2-2);
+	background: none;
+	box-shadow: none;
+	--icon-size: var(--icon-s);
+}
+
+.trails button.trails-icon:hover {
+	background: var(--background-modifier-hover);
+}
+
+.trails button.trails-icon[disabled] {
+	opacity: 0.4;
+	pointer-events: none;
+}
+
+/* Less used buttons wait until the pointer or the keyboard is on their row. */
+body:not(.is-mobile) .trails button.trails-quiet:not(.is-collected) {
+	opacity: 0;
+}
+
+body:not(.is-mobile) .trails :is(.trails-group-head, .trails-neighbour-head, .trails-passage):is(:hover, :focus-within) > button.trails-quiet {
+	opacity: 1;
+}
+
+.is-mobile .trails button.trails-icon {
+	min-width: var(--touch-size-m, 44px);
+	min-height: var(--touch-size-m, 44px);
+}
+
+.trails-tray-head {
+	position: sticky;
+	top: 0;
+	padding: var(--size-4-2) 0;
+	background: var(--background-primary);
+}
+
+.trails-tray-title .trails-count {
+	flex: 1 1 auto;
+}
+
+.trails-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+	margin-top: var(--size-2-2);
+}
+
+.trails-actions button {
+	flex: 1 1 auto;
+}
+
+.trails .trails-item-foot button.trails-link {
+	color: var(--link-color);
+	font-size: var(--font-ui-smaller);
+}
+
+.trails-count,
+.trails button .trails-count {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+.trails-tray-title {
+	gap: var(--size-2-2);
+}
+
+/* The button is taller than the line, and hidden most of the time. */
+body:not(.is-mobile) .trails-relation > button.trails-icon {
+	margin: calc(-1 * var(--size-2-1)) 0;
+}
