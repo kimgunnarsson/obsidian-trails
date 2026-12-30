@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fileName, fillTemplate, insertion, mergeLinks, quotes, withEvidence } from '../src/compose';
+import { compose, fileName, fillTemplate, insertion, mergeLinks, quotes } from '../src/compose';
+import { gapItem } from '../src/tray';
 
 const put = (text: string, cursor: number, bodyStart = 0) => {
 	const { at, insert } = insertion(text, cursor, bodyStart, 'BLOCK');
@@ -41,9 +42,21 @@ describe('a new note', () => {
 	});
 	it('quotes each passage with where it is from', () => {
 		const item = { id: '1', source: 'a.md', sourceLabel: 'A', text: 'Said [[x]].', route: [] };
-		expect(withEvidence('# T\n\n', 'Evidence', quotes([item, item], () => '[[a|A]]'))).toBe(
+		expect(compose('# T\n\n', [item, item], (n) => `[[a|${n.label}]]`)).toBe(
 			'# T\n\n## Evidence\n\n> Said [[x]].\n>\n> [[a|A]]\n\n> Said [[x]].\n>\n> [[a|A]]\n',
 		);
+	});
+	it('gives a gap as the reason, not as evidence', () => {
+		const n = (key: string) => ({ key, label: key.toUpperCase() });
+		const gap = gapItem({ between: [n('a'), n('b')], through: [n('c'), n('d')] }, []);
+		const line = '[[A]] and [[B]] are not linked. Both are linked with [[C]] and [[D]].';
+		expect(compose('# T\n', [gap], (x) => `[[${x.label}]]`)).toBe(`# T\n\n${line}\n`);
+		const item = { id: '1', source: 'a.md', sourceLabel: 'A', text: 'Said.', route: [] };
+		expect(compose('# T\n', [item, gap], (x) => `[[${x.label}]]`)).toBe(
+			`# T\n\n${line}\n\n## Evidence\n\n> Said.\n>\n> [[A]]\n`,
+		);
+		expect(quotes([gap], (x) => `[[${x.label}]]`)).toBe(line);
+		expect(compose('# T\n', [], () => '')).toBe('# T\n');
 	});
 	it('keeps the links a template has', () => {
 		expect(mergeLinks(null, ['[[a]]', '[[a]]'])).toEqual(['[[a]]']);

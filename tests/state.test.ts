@@ -14,8 +14,8 @@ describe('the trail', () => {
 	});
 	it('reads saved state, whatever it holds', () => {
 		expect(trail.readTrail(null)).toEqual(trail.emptyTrail());
-		expect(trail.readTrail({ steps: [['a', 1], 'x', []], all: false, hidden: ['p'] })).toEqual({
-			steps: [['a']], all: false, hidden: ['p'],
+		expect(trail.readTrail({ steps: [['a', 1], 'x', []], all: false, hidden: ['p'], tab: 'x' })).toEqual({
+			steps: [['a']], all: false, hidden: ['p'], tab: 'main',
 		});
 	});
 });
@@ -33,6 +33,21 @@ describe('the tray', () => {
 		expect(tray.has('b.md', '1')).toBe(true);
 		const copy = new Tray(vi.fn());
 		copy.load(JSON.parse(JSON.stringify(tray.items)));
+		expect(copy.items).toEqual(tray.items);
+	});
+	it('keeps gaps, whichever way round, and follows renames', () => {
+		const tray = new Tray(vi.fn());
+		const n = (key: string) => ({ key, label: key });
+		tray.addGap({ between: [n('a.md'), n('b.md')], through: [n('c.md')] }, ['a']);
+		tray.addGap({ between: [n('b.md'), n('a.md')], through: [] }, []);
+		expect(tray.items).toHaveLength(1);
+		tray.renamed('c.md', 'd.md');
+		tray.renamed('a.md', 'z.md');
+		expect(tray.items[0]!.gap).toEqual({
+			between: [{ key: 'z.md', label: 'a.md' }, n('b.md')], through: [{ key: 'd.md', label: 'c.md' }],
+		});
+		const copy = new Tray(vi.fn());
+		copy.load(JSON.parse(JSON.stringify([...tray.items, { gap: { between: [n('a')] } }])));
 		expect(copy.items).toEqual(tray.items);
 	});
 	it('leaves out broken data, without saving', () => {

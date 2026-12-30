@@ -1,8 +1,21 @@
-import type { Item } from './tray';
+import { listNames } from './discover';
+import type { Gap, Item, Named } from './tray';
 
-/** Each passage as a quote, with a link to the note it is from. */
-export function quotes(items: readonly Item[], linkTo: (item: Item) => string): string {
-	return items.map((item) => `> ${item.text}\n>\n> ${linkTo(item)}`).join('\n\n');
+/** Says what is missing. Not a quote, since it is no one's words. */
+export function gapText({ between: [a, b], through }: Gap, show: (note: Named) => string): string {
+	const shared = through.length > 0 ? ` Both are linked with ${listNames(through.map(show), 4)}.` : '';
+	return `${show(a)} and ${show(b)} are not linked.${shared}`;
+}
+
+/** Each passage as a quote, with a link to the note it is from, and each gap as a line. */
+export function quotes(items: readonly Item[], linkTo: (note: Named) => string): string {
+	return items
+		.map((item) =>
+			item.gap
+				? gapText(item.gap, linkTo)
+				: `> ${item.text}\n>\n> ${linkTo({ key: item.source, label: item.sourceLabel })}`,
+		)
+		.join('\n\n');
 }
 
 /**
@@ -58,9 +71,24 @@ export function fillTemplate(
 	);
 }
 
-/** The note's text with the evidence at the end, under a heading. */
-export function withEvidence(note: string, heading: string, block: string): string {
-	return `${note.trimEnd()}\n\n## ${heading}\n\n${block}\n`;
+/** The note's text with the gaps it answers, and then the evidence under a heading. */
+export function compose(
+	note: string,
+	items: readonly Item[],
+	linkTo: (note: Named) => string,
+	/** The note it was written from. */
+	origin: { note: Named; type: string | null } | null = null,
+): string {
+	const gaps = items.filter((item) => item.gap);
+	const passages = items.filter((item) => !item.gap);
+	const parts = [note.trimEnd()];
+	if (origin) {
+		const kind = origin.type ? ` ${origin.type}` : '';
+		parts.push(`Related${kind}: ${linkTo(origin.note)}`);
+	}
+	if (gaps.length > 0) parts.push(quotes(gaps, linkTo));
+	if (passages.length > 0) parts.push(`## Evidence\n\n${quotes(passages, linkTo)}`);
+	return parts.length > 1 ? `${parts.join('\n\n')}\n` : note;
 }
 
 /** Adds links to a list property, keeping what is there. */

@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-trails",
-	"version": "0.0.1",
+	"version": "0.0.2",
 	"description": "Walk your notes link by link, collect passages, and turn them into a new note.",
 	"main": "main.js",
 	"type": "module",

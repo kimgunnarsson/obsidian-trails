@@ -29,6 +29,12 @@ export function isAttributed(text: string, at: number): boolean {
 	return isLink && /^\s*>\s*$/.test(lines[index - 1] ?? '');
 }
 
+/** A line that only points to other notes, such as `Related question: [[…]]`. */
+export const isPointer = (passage: string): boolean =>
+	/^(?:related|see|sources?|from|via)\b[^:[]{0,40}:?\s*(?:(?:\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)|and|och|[,;·])\s*)+\.?$/i.test(
+		passage.trim(),
+	);
+
 /** Whether a passage is more than one bare link. Two names in a row of a table are. */
 export const saysSomething = (passage: string): boolean => {
 	const link = /\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)/g;
@@ -112,6 +118,9 @@ function shorten({ text, start, end }: Span): string {
 	}
 	return `${from > 0 ? '… ' : ''}${text.slice(from, to).trim()}${to < text.length ? ' …' : ''}`;
 }
+
+/** A whole paragraph or list item as one line. */
+export const asQuote = (text: string): string => tidy(text, false);
 
 /** One line of Markdown that can stand in another note. */
 function tidy(text: string, table: boolean): string {

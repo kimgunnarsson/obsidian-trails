@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAttributed, passageAt, plain, saysSomething } from '../src/passage';
+import { isAttributed, isPointer, passageAt, plain, saysSomething } from '../src/passage';
 
 const at = (text: string, link = '[[X]]') => {
 	const start = text.indexOf(link);
@@ -72,6 +72,12 @@ describe('what is left out', () => {
 		const text = 'Mine [[X]].\n\n> Said [[Y]].\n>\n> [[a|A]]\n\n> Plain [[Z]] quote.\n> More.';
 		const is = (link: string) => isAttributed(text, text.indexOf(link));
 		expect([is('[[X]]'), is('[[Y]]'), is('[[a|A]]'), is('[[Z]]')]).toEqual([false, true, true, false]);
+	});
+	it('knows a line that only points elsewhere', () => {
+		const pointers = ['Related question: [[Q|A?]]', 'See also [[a]] and [[b]].', 'Sources: [[a]], [x](https://y.z)'];
+		expect(pointers.every(isPointer)).toBe(true);
+		const said = ['Chair: [[X]]', 'See [[a]] for why it failed.', 'From [[a]] we learn much.', 'Related work is thin.'];
+		expect(said.some(isPointer)).toBe(false);
 	});
 	it('wants more than names', () => {
 		expect(saysSomething('[[a|A]]')).toBe(false);

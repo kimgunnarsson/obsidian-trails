@@ -1,7 +1,7 @@
 {
 	"id": "trails",
 	"name": "Trails",
-	"version": "0.0.1",
+	"version": "0.0.2",
 	"minAppVersion": "1.8.7",
 	"description": "Walk your notes link by link, collect the passages that matter, and turn them into a new note. Needs Link Graph.",
 	"author": "Kim Gunnarsson",

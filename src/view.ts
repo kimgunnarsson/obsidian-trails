@@ -1,32 +1,34 @@
-import { ItemView, Keymap, Menu, setIcon, ViewStateResult, WorkspaceLeaf } from 'obsidian';
-import { explore, Group, inText, Neighbour, topics } from './explore';
-import { GraphLink, LinkGraph, linkGraph } from './link-graph';
-import { propertyLink } from './links';
+import { ItemView, Menu, ViewStateResult, WorkspaceLeaf } from 'obsidian';
+import { renderCollected } from './collected';
+import { renderCompare } from './compare';
+import { Network, suggest } from './discover';
+import { explore, Group } from './explore';
+import { Host, Rows } from './host';
+import { LinkGraph, linkGraph } from './link-graph';
+import { renderLinked, typeId, typeName } from './linked';
 import type TrailsPlugin from './main';
-import { mentions } from './mentions';
-import { ConfirmModal } from './modals';
-import { plain } from './passage';
+import { rules } from './settings';
+import { renderSuggested } from './suggested';
 import * as trail from './trail';
-import { Item, itemId } from './tray';
+import { iconButton, message, textButton, VIEW_TYPE } from './ui';
 
-export const VIEW_TYPE = 'trails';
-const MISSING = 'missing:';
-const FIRST = 8;
-/** Steps of the trail in sight. The rest are in a menu. */
-const STEPS = 2;
+export { VIEW_TYPE };
 
-const typeId = (group: Group) => (group.missing ? MISSING : group.type);
-const typeName = (group: Group) =>
-	group.missing ? 'Not written yet' : group.type === '' ? 'No type' : group.type;
+/** How a step was left, to come back to it as it was. */
+interface Memory {
+	tab: trail.Tab;
+	open: string | null;
+}
 
 export class TrailsView extends ItemView {
 	private place = trail.emptyTrail();
-	/** Groups shown in full. Forgotten when the focus moves. */
 	private expanded = new Set<string>();
-	private exploreEl: HTMLElement | null = null;
-	private trayEl!: HTMLElement;
-	/** Shows which of the collect buttons are for something in the tray. */
-	private marks: (() => void)[] = [];
+	private everything = false;
+	private rows = new Rows();
+	private left = new Map<number, Memory>();
+	private headEl: HTMLElement | null = null;
+	private bodyEl: HTMLElement | null = null;
+	private countEl: HTMLElement | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -52,482 +54,258 @@ export class TrailsView extends ItemView {
 		const saved = (state as { trail?: unknown } | null)?.trail;
 		if (saved !== undefined) this.place = trail.readTrail(saved);
 		await super.setState(state, result);
-		this.renderExplore();
+		this.draw();
 	}
 
 	async onOpen(): Promise<void> {
 		this.contentEl.empty();
 		this.contentEl.addClass('trails');
-		this.exploreEl = this.contentEl.createDiv({ cls: 'trails-explore' });
-		this.trayEl = this.contentEl.createDiv({ cls: 'trails-tray' });
+		this.headEl = this.contentEl.createDiv({ cls: 'trails-head' });
+		this.bodyEl = this.contentEl.createDiv({ cls: 'trails-body' });
 		this.register(
 			this.plugin.tray.subscribe(() => {
-				this.renderTray();
-				for (const mark of this.marks) mark();
+				// Elsewhere only the count changes, so that an open row stays as it is.
+				if (this.place.tab === 'collected') this.refresh();
+				else this.showCount();
 			}),
 		);
-		this.renderExplore();
-		this.renderTray();
+		this.draw();
 	}
 
 	/** Starts a new trail. */
 	start(key: string): void {
-		this.go({ ...this.place, steps: [[key]] });
+		this.left.clear();
+		this.move({ ...this.place, steps: [[key]], tab: 'main' });
 	}
 
 	renamed(from: string, to: string): void {
 		this.place = trail.renameIn(this.place, from, to);
+		if (this.rows.open === from) this.rows.open = to;
 	}
 
-	/** The graph changed: same place, new content. */
+	/** Same place, new content. */
 	refresh(): void {
-		const scrollTop = this.exploreEl?.scrollTop ?? 0;
-		this.renderExplore();
-		if (this.exploreEl) this.exploreEl.scrollTop = scrollTop;
+		const scrollTop = this.bodyEl?.scrollTop ?? 0;
+		this.rows = new Rows(this.rows.open);
+		this.draw();
+		const { bodyEl, rows } = this;
+		if (!bodyEl) return;
+		bodyEl.scrollTop = scrollTop;
+		void rows.ready().then(() => {
+			if (this.rows === rows) bodyEl.scrollTop = scrollTop;
+		});
 	}
 
-	private go(state: trail.TrailState): void {
-		if (state === this.place) return;
-		const moved = trail.focusOf(state) !== trail.focusOf(this.place);
-		this.place = state;
-		if (moved) this.expanded.clear();
-		this.renderExplore();
-		if (moved && this.exploreEl) this.exploreEl.scrollTop = 0;
+	/** Goes to another place, forward. */
+	private move(place: trail.TrailState): void {
+		if (place === this.place) return;
+		const at = this.place.steps.length - 1;
+		if (at >= 0) this.left.set(at, { tab: this.place.tab, open: this.rows.open });
+		this.arrive({ ...place, tab: 'main' }, null);
+	}
+
+	private goBack(index: number): void {
+		const memory = this.left.get(index);
+		this.arrive({ ...trail.back(this.place, index), tab: memory?.tab ?? 'main' }, memory?.open ?? null);
+	}
+
+	private arrive(place: trail.TrailState, open: string | null): void {
+		this.place = place;
+		this.expanded.clear();
+		this.everything = false;
+		this.rows = new Rows(open);
+		this.draw();
+		if (this.bodyEl) this.bodyEl.scrollTop = 0;
+		this.app.workspace.requestSaveLayout();
+		const { rows } = this;
+		if (open === null) return;
+		void rows.ready().then(() => {
+			if (this.rows !== rows) return;
+			this.bodyEl?.querySelector('.trails-row.is-open')?.scrollIntoView({ block: 'center' });
+		});
+	}
+
+	private change(place: trail.TrailState): void {
+		if (place.tab !== this.place.tab) {
+			this.rows = new Rows();
+			if (this.bodyEl) this.bodyEl.scrollTop = 0;
+		}
+		this.place = place;
+		this.refresh();
 		this.app.workspace.requestSaveLayout();
 	}
 
-	private renderExplore(): void {
-		const el = this.exploreEl;
+	private draw(): void {
+		const { headEl, bodyEl } = this;
 		// State can arrive before the view is open.
-		if (!el) return;
-		el.empty();
-		this.marks = [];
+		if (!headEl || !bodyEl) return;
+		headEl.empty();
+		bodyEl.empty();
+		this.countEl = null;
 		const graph = linkGraph(this.app);
 		if (!graph) {
-			this.message(el, 'Trails reads your links from Link Graph. Turn on Link Graph, in a version with an API for other plugins.');
+			message(bodyEl, 'Trails reads your links from Link Graph. Turn on Link Graph, in version 0.0.5 or later.');
 			return;
 		}
 		if (!graph.ready()) {
-			this.message(el, 'Reading your links…');
+			message(bodyEl, 'Reading your links…');
 			return;
 		}
 		const focus = trail.focusOf(this.place);
 		if (focus.length === 0) {
-			this.message(el, 'Open a note and start from there.');
-			const button = el.createEl('button', { cls: 'mod-cta', text: 'Explore the open note' });
-			button.addEventListener('click', () => this.plugin.exploreActive());
+			message(bodyEl, 'Start from a note, and go from there to the notes it is linked with.');
+			textButton(bodyEl, 'Start from the open note', () => this.plugin.exploreActive(), 'mod-cta');
 			return;
 		}
 
-		this.renderToolbar(el, graph);
-		this.renderSteps(el, graph);
-		this.renderFocus(el, graph, focus);
 		const known = focus.filter((key) => graph.note(key));
-		if (known.length < focus.length) {
-			this.message(el, 'A note in focus is not in the graph. It may be deleted, or excluded in Link Graph.');
-			if (known.length === 0) return;
-		}
+		const host = this.host(graph, known);
 		const groups = explore(graph, known, this.place.all);
-		if (groups.length === 0) {
-			this.message(el, 
-				known.length > 1 && this.place.all
-					? 'No note is linked with all of these. Choose any above to see more.'
-					: 'Nothing is linked with this note yet.',
-			);
-			return;
-		}
-		const list = el.createDiv({ cls: 'trails-groups' });
-		for (const group of groups) this.renderGroup(list, graph, group, groups);
+		const suggestions =
+			known.length === 1 ? suggest(host.network, known[0]!, this.plugin.dismissed.has) : [];
+		this.renderTitle(host, headEl, focus, groups);
+		const single = focus.length === 1;
+		const tab = !single && this.place.tab === 'suggested' ? 'main' : this.place.tab;
+		const linked = groups.reduce((sum, group) => sum + group.neighbours.length, 0);
+		this.renderTabs(headEl, tab, single, linked, suggestions.length);
+
+		if (tab === 'collected') renderCollected(host, bodyEl);
+		else if (known.length < focus.length) {
+			message(bodyEl, 'This note is not in the graph. It may be deleted, or excluded in Link Graph.');
+		} else if (tab === 'suggested') renderSuggested(host, bodyEl, suggestions);
+		else if (single) renderLinked(host, bodyEl, groups);
+		else renderCompare(host, bodyEl, groups);
 	}
 
-	private renderToolbar(parent: HTMLElement, graph: LinkGraph): void {
-		const bar = parent.createDiv({ cls: 'trails-toolbar' });
+	private host(graph: LinkGraph, focus: string[]): Host {
+		const label = (key: string) =>
+			graph.note(key)?.label ?? key.replace(/^unresolved:/, '').replace(/\.md$/, '');
+		return {
+			app: this.app,
+			plugin: this.plugin,
+			graph,
+			network: new Network(graph, rules(this.plugin.settings)),
+			focus,
+			place: this.place,
+			expanded: this.expanded,
+			everything: this.everything,
+			rows: this.rows,
+			label,
+			route: () => this.place.steps.map((step) => step.map(label).join(' + ')),
+			change: (place) => this.change(place),
+			goTo: (keys) => this.move(trail.walk(this.place, keys)),
+			compareWith: (key) => this.move(trail.widen(this.place, key)),
+			follow: (keys) => this.move(trail.follow(this.place, keys)),
+			openNote: (key, newLeaf) => {
+				const file = this.app.vault.getFileByPath(key);
+				if (file) void this.app.workspace.getLeaf(newLeaf).openFile(file);
+			},
+			showEverything: () => {
+				this.everything = true;
+				this.refresh();
+			},
+			redraw: () => this.refresh(),
+		};
+	}
+
+	private renderTitle(host: Host, parent: HTMLElement, focus: string[], groups: Group[]): void {
+		const bar = parent.createDiv({ cls: 'trails-title' });
 		const { steps } = this.place;
+		const name = (step: string[]) => step.map((key) => host.label(key)).join(' and ');
 		const previous = steps[steps.length - 2];
-		const button = this.iconButton(
-			bar,
-			'arrow-left',
-			previous ? `Back to ${this.stepLabel(graph, previous)}` : 'Back',
-			() => this.go(trail.back(this.place, this.place.steps.length - 2)),
-		);
-		button.toggleAttribute('disabled', !previous);
-		this.iconButton(bar, 'locate-fixed', 'Explore the open note', () => this.plugin.exploreActive());
-	}
-
-	private message(parent: HTMLElement, text: string): void {
-		parent.createEl('p', { cls: 'trails-message', text });
-	}
-
-	private label(graph: LinkGraph, key: string): string {
-		return graph.note(key)?.label ?? key.replace(/^unresolved:/, '').replace(/\.md$/, '');
-	}
-
-	private stepLabel(graph: LinkGraph, step: string[]): string {
-		return step.map((key) => this.label(graph, key)).join(' + ');
-	}
-
-	private renderSteps(parent: HTMLElement, graph: LinkGraph): void {
-		const past = this.place.steps.slice(0, -1);
-		if (past.length === 0) return;
-		const nav = parent.createEl('nav', {
-			cls: 'trails-steps',
-			attr: { 'aria-label': 'Your trail' },
-		});
-		const arrow = () =>
-			nav.createSpan({ cls: 'trails-arrow', text: '›', attr: { 'aria-hidden': 'true' } });
-		const goTo = (index: number) => this.go(trail.back(this.place, index));
-		const hidden = Math.max(0, past.length - STEPS);
-		if (hidden > 0) {
-			const more = nav.createEl('button', {
-				cls: 'trails-step',
-				text: '…',
-				attr: { 'aria-label': 'Earlier steps', 'aria-haspopup': 'menu' },
-			});
-			more.addEventListener('click', (event) => {
-				const menu = new Menu();
-				past.slice(0, hidden).forEach((step, index) =>
-					menu.addItem((item) =>
-						item.setTitle(this.stepLabel(graph, step)).onClick(() => goTo(index)),
-					),
-				);
-				menu.showAtMouseEvent(event);
-			});
-			arrow();
+		if (previous) {
+			iconButton(bar, 'arrow-left', `Back to ${name(previous)}`, () => this.goBack(steps.length - 2));
 		}
-		past.slice(hidden).forEach((step, index) => {
-			const button = nav.createEl('button', {
-				cls: 'trails-step',
-				text: this.stepLabel(graph, step),
-			});
-			button.addEventListener('click', () => goTo(hidden + index));
-			arrow();
-		});
+		const names = bar.createDiv({ cls: 'trails-names' });
+		if (focus.length > 1) names.createDiv({ cls: 'trails-kicker', text: 'Comparing' });
+		for (const key of focus) names.createDiv({ cls: 'trails-name', text: host.label(key) });
+		const [only] = focus;
+		if (focus.length === 1 && only && this.app.vault.getFileByPath(only)) {
+			iconButton(bar, 'file-text', 'Open note', () => host.openNote(only, false));
+		}
+		iconButton(bar, 'more-vertical', 'More options', (event) =>
+			this.moreMenu(host, focus, groups, name).showAtMouseEvent(event),
+		).setAttribute('aria-haspopup', 'menu');
 	}
 
-	private renderFocus(parent: HTMLElement, graph: LinkGraph, focus: string[]): void {
-		const el = parent.createDiv({ cls: 'trails-focus' });
-		for (const key of focus) {
-			const label = this.label(graph, key);
-			const row = el.createDiv({ cls: 'trails-focus-note' });
-			row.createDiv({ cls: 'trails-focus-name', text: label });
-			if (this.app.vault.getFileByPath(key)) {
-				this.iconButton(row, 'file-text', 'Open note', (event) =>
-					this.openNote(key, Keymap.isModEvent(event)),
-				);
-			}
-			if (focus.length > 1) {
-				this.iconButton(row, 'x', `Remove ${label}`, () => this.go(trail.narrow(this.place, key)));
-			}
-		}
-		if (focus.length > 1) {
-			const line = el.createEl('label', { cls: 'trails-match' });
-			line.appendText('Notes linked with ');
-			const select = line.createEl('select', { cls: 'dropdown' });
-			select.createEl('option', { value: 'all', text: focus.length === 2 ? 'both' : 'all of these' });
-			select.createEl('option', { value: 'any', text: focus.length === 2 ? 'either' : 'any of these' });
-			select.value = this.place.all ? 'all' : 'any';
-			select.addEventListener('change', () =>
-				this.go({ ...this.place, all: select.value === 'all' }),
-			);
-		}
-		const property = this.plugin.settings.topicProperty;
-		const about = focus.length === 1 && property ? topics(graph, focus[0]!, property) : [];
-		if (about.length > 0) {
-			const button = el.createEl('button', { cls: 'trails-topics' });
-			setIcon(button.createSpan({ cls: 'trails-topics-icon' }), 'combine');
-			button.createSpan({
-				text: `Explore ${about.length > 1 ? 'its topics together' : 'its topic'}: ${this.stepLabel(graph, about)}`,
-			});
-			button.addEventListener('click', () => this.go(trail.walk(this.place, about)));
-		}
-	}
-
-
-
-	/** A heading that folds, as in Obsidian's own backlinks. */
-	private renderGroup(
-		parent: HTMLElement,
-		graph: LinkGraph,
-		group: Group,
+	private moreMenu(
+		host: Host,
+		focus: string[],
 		groups: Group[],
+		name: (step: string[]) => string,
+	): Menu {
+		const menu = new Menu();
+		const add = (title: string, icon: string, run: () => void, checked = false) =>
+			menu.addItem((item) => item.setTitle(title).setIcon(icon).setChecked(checked).onClick(run));
+		const title = (text: string) =>
+			menu.addItem((item) => item.setTitle(text).setIsLabel(true));
+		add('Start from the open note', 'footprints', () => this.plugin.exploreActive());
+		const { place } = this;
+		if (focus.length > 1) {
+			menu.addSeparator();
+			title('Show notes linked with');
+			const two = focus.length === 2;
+			add(two ? 'Both' : 'All of them', 'combine', () => this.change({ ...place, all: true }), place.all);
+			add(two ? 'Either' : 'Any of them', 'list', () => this.change({ ...place, all: false }), !place.all);
+			menu.addSeparator();
+			for (const key of focus) {
+				add(`Stop comparing ${host.label(key)}`, 'x', () => this.move(trail.narrow(place, key)));
+			}
+		}
+		if (groups.length > 1) {
+			const ids = groups.map(typeId);
+			// Types that are not listed here keep their state.
+			const rest = place.hidden.filter((id) => !ids.includes(id));
+			const show = (hidden: string[]) => () => this.change({ ...place, tab: 'main', hidden });
+			menu.addSeparator();
+			title('Unfold only');
+			for (const group of groups) {
+				const text = typeName(group);
+				const others = ids.filter((id) => id !== typeId(group));
+				add(text.charAt(0).toUpperCase() + text.slice(1), 'filter', show([...rest, ...others]));
+			}
+			add('All types', 'list', show(rest));
+		}
+		const past = place.steps.slice(0, -1);
+		if (past.length > 1) {
+			menu.addSeparator();
+			title('Go back to');
+			past.forEach((step, index) => add(name(step), 'history', () => this.goBack(index)));
+		}
+		return menu;
+	}
+
+	private renderTabs(
+		parent: HTMLElement,
+		current: trail.Tab,
+		single: boolean,
+		linked: number,
+		suggested: number,
 	): void {
-		const id = typeId(group);
-		const folded = this.place.hidden.includes(id);
-		const { neighbours } = group;
-		const el = parent.createDiv({ cls: 'tree-item trails-group' });
-		el.toggleClass('is-collapsed', folded);
-		const row = el.createDiv({ cls: 'trails-group-head' });
-		const head = row.createEl('button', {
-			cls: 'trails-group-toggle',
-			attr: { 'aria-expanded': String(!folded) },
+		const bar = parent.createDiv({
+			cls: 'trails-tabs',
+			attr: { role: 'group', 'aria-label': 'What to show' },
 		});
-		setIcon(head.createSpan({ cls: 'trails-fold' }), folded ? 'chevron-right' : 'chevron-down');
-		head.createSpan({ cls: 'trails-group-name', text: typeName(group) });
-		head.createSpan({ cls: 'trails-count', text: String(neighbours.length) });
-		head.addEventListener('click', () =>
-			this.go({ ...this.place, hidden: trail.toggle(this.place.hidden, id) }),
-		);
-		const others = groups.map(typeId).filter((other) => other !== id);
-		const alone = !folded && others.every((other) => this.place.hidden.includes(other));
-		if (others.length > 0) {
-			const only = this.iconButton(
-				row,
-				alone ? 'unfold-vertical' : 'fold-vertical',
-				alone ? 'Show all types' : 'Show only this type',
-				() => {
-					// Types that are not listed here keep their state.
-					const rest = this.place.hidden.filter((h) => h !== id && !others.includes(h));
-					this.go({ ...this.place, hidden: alone ? rest : [...rest, ...others] });
-				},
-			);
-			only.addClass('trails-quiet');
-		}
-		if (folded) return;
-
-		const list = el.createDiv();
-		const shown = this.expanded.has(id) ? neighbours.length : FIRST;
-		for (const neighbour of neighbours.slice(0, shown)) {
-			this.renderNeighbour(graph, list, neighbour);
-		}
-		if (neighbours.length <= shown) return;
-		const more = el.createEl('button', {
-			cls: 'trails-more',
-			text: `Show ${neighbours.length - shown} more`,
-		});
-		more.addEventListener('click', () => {
-			this.expanded.add(id);
-			more.remove();
-			for (const neighbour of neighbours.slice(shown)) {
-				this.renderNeighbour(graph, list, neighbour);
-			}
-		});
-	}
-
-	private renderNeighbour(graph: LinkGraph, parent: HTMLElement, { note, links }: Neighbour): void {
-		const el = parent.createDiv({ cls: 'trails-neighbour' });
-		const head = el.createDiv({ cls: 'trails-neighbour-head' });
-		const explore = () => this.go(trail.walk(this.place, [note.key]));
-		const combine = () => this.go(trail.widen(this.place, note.key));
-		const focus = trail.focusOf(this.place);
-		const shared = `Show what it shares with ${
-			focus.length === 1 ? this.label(graph, focus[0]!) : 'these'
-		}`;
-		this.noteLink(head, note.key, note.label, explore);
-		this.iconButton(head, 'combine', shared, combine).addClass('trails-quiet');
-		if (!note.unresolved) {
-			this.iconButton(head, 'file-text', 'Open note', (event) =>
-				this.openNote(note.key, Keymap.isModEvent(event)),
-			).addClass('trails-quiet');
-		}
-		head.addEventListener('contextmenu', (event) => {
-			event.preventDefault();
-			const menu = new Menu();
-			const add = (title: string, icon: string, action: () => void) =>
-				menu.addItem((item) => item.setTitle(title).setIcon(icon).onClick(action));
-			add('Explore', 'footprints', explore);
-			add(shared, 'combine', combine);
-			if (!note.unresolved) {
-				menu.addSeparator();
-				add('Open note', 'file-text', () => this.openNote(note.key, false));
-				add('Open in new tab', 'file-plus', () => this.openNote(note.key, 'tab'));
-			}
-			menu.showAtMouseEvent(event);
-		});
-
-		const properties = links.filter((l) => !inText(l));
-		for (const link of properties) this.renderRelation(graph, el, link, note.key);
-		void this.renderPassages(graph, el.createDiv(), links.filter(inText), properties.length === 0);
-	}
-
-	/** A link made in a property. */
-	private renderRelation(
-		graph: LinkGraph,
-		parent: HTMLElement,
-		link: GraphLink,
-		under: string,
-	): void {
-		const single = trail.focusOf(this.place).length === 1;
-		// As the property reads in the note above, or where that note is listed.
-		const text =
-			link.source === under
-				? `${link.rel}: ${this.label(graph, link.target)}`
-				: `Listed under ${link.rel}${single ? '' : ` in ${this.label(graph, link.source)}`}`;
-		const row = parent.createDiv({ cls: 'trails-passage trails-relation' });
-		row.createSpan({ text });
-		const target = graph.note(link.target);
-		const to =
-			target?.unresolved === false
-				? propertyLink(this.app, link.target, target.label, link.source)
-				: `[[${this.label(graph, link.target)}]]`;
-		this.collectButton(graph, row, link.source, `${link.rel}: ${to}`).addClass('trails-quiet');
-	}
-
-	private async renderPassages(
-		graph: LinkGraph,
-		parent: HTMLElement,
-		links: GraphLink[],
-		/** Whether nothing else says how the notes are linked. */
-		alone: boolean,
-	): Promise<void> {
-		const add = (source: string, text: string) => {
-			const row = parent.createDiv({ cls: 'trails-passage trails-quote' });
-			row.createSpan({ text: plain(text) });
-			this.collectButton(graph, row, source, text);
+		const tab = (id: trail.Tab, text: string, count: number | null) => {
+			const button = bar.createEl('button', {
+				cls: 'trails-tab',
+				attr: { 'aria-pressed': String(id === current) },
+			});
+			button.createSpan({ text });
+			const number = button.createSpan({ cls: 'trails-count', text: count === null ? '' : String(count) });
+			button.addEventListener('click', () => {
+				if (id !== current) this.change({ ...this.place, tab: id });
+			});
+			return number;
 		};
-		try {
-			const lists = await Promise.all(
-				links.map(async (link) =>
-					(await mentions(this.app, graph, link)).map((text) => ({ source: link.source, text })),
-				),
-			);
-			// Two notes in focus may be named in the same sentence.
-			const found = [
-				...new Map(lists.flat().map((p) => [JSON.stringify([p.source, p.text]), p])).values(),
-			];
-			if (found.length === 0 && links.length > 0 && alone) {
-				parent.createDiv({
-					cls: 'trails-passage trails-relation',
-					text: 'Linked without a sentence',
-				});
-			}
-			for (const { source, text } of found.slice(0, 1)) add(source, text);
-			if (found.length < 2) return;
-			const more = parent.createEl('button', {
-				cls: 'trails-more',
-				text: found.length === 2 ? '1 more passage' : `${found.length - 1} more passages`,
-			});
-			more.addEventListener('click', () => {
-				more.remove();
-				for (const { source, text } of found.slice(1)) add(source, text);
-			});
-		} catch (error) {
-			console.error('Trails could not read the passages', error);
-			parent.createDiv({ cls: 'trails-message', text: 'Could not read the passages.' });
-		}
+		if (single) {
+			tab('main', 'Linked', linked);
+			tab('suggested', 'Suggested', suggested);
+		} else tab('main', 'In common', null);
+		this.countEl = tab('collected', 'Collected', this.plugin.tray.items.length);
 	}
 
-	/** Puts a passage in the tray, or takes it out again. */
-	private collectButton(
-		graph: LinkGraph,
-		parent: HTMLElement,
-		source: string,
-		text: string,
-	): HTMLElement {
-		const { tray } = this.plugin;
-		const button = this.iconButton(parent, 'plus', 'Collect', () => {
-			if (tray.has(source, text)) {
-				tray.remove(itemId(source, text));
-				return;
-			}
-			tray.add({
-				source,
-				sourceLabel: this.label(graph, source),
-				text,
-				route: this.place.steps.map((step) => this.stepLabel(graph, step)),
-			});
-		});
-		const mark = () => {
-			const collected = tray.has(source, text);
-			setIcon(button, collected ? 'check' : 'plus');
-			button.setAttribute('aria-label', collected ? 'Remove from tray' : 'Collect');
-			button.toggleClass('is-collected', collected);
-		};
-		mark();
-		this.marks.push(mark);
-		return button;
-	}
-
-	private renderTray(): void {
-		const el = this.trayEl;
-		const { scrollTop } = el;
-		el.empty();
-		const { items } = this.plugin.tray;
-		const head = el.createDiv({ cls: 'trails-tray-head' });
-		const title = head.createDiv({ cls: 'trails-tray-title' });
-		title.createSpan({ cls: 'trails-group-name', text: 'Tray' });
-		if (items.length === 0) {
-			el.createEl('p', {
-				cls: 'trails-message',
-				text: 'Select + beside a passage to keep it here. Then write a new note from what you kept, or insert it in the open one.',
-			});
-			return;
-		}
-		title.createSpan({ cls: 'trails-count', text: String(items.length) });
-		this.iconButton(title, 'trash-2', 'Empty the tray', () =>
-			new ConfirmModal(this.app, 'Empty the tray?', 'Empty', () => this.plugin.tray.clear()).open(),
-		);
-		const actions = head.createDiv({ cls: 'trails-actions' });
-		actions
-			.createEl('button', { cls: 'mod-cta', text: 'Write new note' })
-			.addEventListener('click', () => this.plugin.newNote());
-		actions
-			.createEl('button', { text: 'Insert in open note' })
-			.addEventListener('click', () => this.plugin.insert(items));
-		items.forEach((item, index) => this.renderItem(el, item, index, items.length));
-		el.scrollTop = scrollTop;
-	}
-
-	private renderItem(parent: HTMLElement, item: Item, index: number, count: number): void {
-		const { tray } = this.plugin;
-		const el = parent.createDiv({ cls: 'trails-item' });
-		el.createDiv({ cls: 'trails-item-text', text: plain(item.text) });
-		const foot = el.createDiv({ cls: 'trails-item-foot' });
-		this.noteLink(foot, item.source, item.sourceLabel, () => this.openNote(item.source, false));
-		this.iconButton(foot, 'more-horizontal', 'More options', (event) => {
-			const menu = new Menu();
-			const add = (title: string, icon: string, action: () => void) =>
-				menu.addItem((entry) => entry.setTitle(title).setIcon(icon).onClick(action));
-			if (item.route.length > 0) {
-				menu.addItem((entry) =>
-					entry.setTitle(`Found via ${item.route.join(' › ')}`).setIsLabel(true),
-				);
-			}
-			add('Insert in open note', 'text-cursor-input', () => this.plugin.insert([item]));
-			if (index > 0) add('Move up', 'arrow-up', () => tray.move(item.id, -1));
-			if (index < count - 1) add('Move down', 'arrow-down', () => tray.move(item.id, 1));
-			menu.showAtMouseEvent(event);
-		}).setAttribute('aria-haspopup', 'menu');
-		this.iconButton(foot, 'x', 'Remove', () => tray.remove(item.id));
-	}
-
-	private openNote(key: string, newLeaf: ReturnType<typeof Keymap.isModEvent>): void {
-		const file = this.app.vault.getFileByPath(key);
-		if (file) void this.app.workspace.getLeaf(newLeaf).openFile(file);
-	}
-
-	/** Cmd/Ctrl-click opens the note, whatever a click does. */
-	private noteLink(parent: HTMLElement, key: string, label: string, click: () => void): void {
-		const button = parent.createEl('button', { cls: 'trails-link', text: label });
-		button.toggleClass('is-missing', key.startsWith('unresolved:'));
-		button.addEventListener('click', (event) => {
-			const mod = Keymap.isModEvent(event);
-			if (mod) this.openNote(key, mod);
-			else click();
-		});
-		button.addEventListener('mouseover', (event) => {
-			if (!this.app.vault.getFileByPath(key)) return;
-			this.app.workspace.trigger('hover-link', {
-				event,
-				source: VIEW_TYPE,
-				hoverParent: this,
-				targetEl: button,
-				linktext: key,
-			});
-		});
-	}
-
-	private iconButton(
-		parent: HTMLElement,
-		icon: string,
-		label: string,
-		click: (event: MouseEvent) => void,
-	): HTMLElement {
-		const button = parent.createEl('button', {
-			cls: 'clickable-icon trails-icon',
-			attr: { 'aria-label': label },
-		});
-		setIcon(button, icon);
-		button.addEventListener('click', click);
-		return button;
+	private showCount(): void {
+		this.countEl?.setText(String(this.plugin.tray.items.length));
 	}
 }

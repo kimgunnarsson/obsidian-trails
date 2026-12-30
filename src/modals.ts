@@ -1,4 +1,6 @@
 import { App, Modal, Setting } from 'obsidian';
+import { gapText } from './compose';
+import type { Item } from './tray';
 
 /** Asks what the passages add up to. Stays open, with the reason, if it cannot be filed. */
 export class ClaimModal extends Modal {
@@ -7,20 +9,34 @@ export class ClaimModal extends Modal {
 
 	constructor(
 		app: App,
-		private count: number,
+		private items: readonly Item[],
 		private submit: (claim: string) => Promise<void>,
+		/** The question it answers, if there is one. */
+		private question: string | null = null,
 	) {
 		super(app);
 	}
 
 	onOpen(): void {
-		this.setTitle('What do you think?');
 		const { contentEl } = this;
+		const gaps = this.items.flatMap(({ gap }) => (gap ? [gap] : []));
+		const passages = this.items.length - gaps.length;
+		const [first] = gaps;
+		this.setTitle(
+			first && gaps.length === 1
+				? `What connects ${first.between[0].label} and ${first.between[1].label}?`
+				: (this.question ?? 'What do you think?'),
+		);
+		const evidence =
+			passages === 0
+				? ''
+				: `, with ${passages === 1 ? 'the passage' : `the ${passages} passages`} you collected as evidence`;
 		contentEl.createEl('p', {
-			text: `Write it as a claim, in your own words. It becomes the note’s title, with ${
-				this.count === 1 ? 'the passage' : `the ${this.count} passages`
-			} below as evidence.`,
+			text: `Write it as a claim, in your own words. It becomes the note’s title${evidence}.`,
 		});
+		for (const gap of gaps) {
+			contentEl.createEl('p', { cls: 'trails-gap-text', text: gapText(gap, (n) => n.label) });
+		}
 		const input = contentEl.createEl('textarea', {
 			cls: 'trails-claim',
 			attr: { rows: '3', 'aria-label': 'Your claim' },

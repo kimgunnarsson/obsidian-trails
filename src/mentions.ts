@@ -1,10 +1,10 @@
 import type { App, ReferenceCache } from 'obsidian';
 import type { GraphLink, LinkGraph } from './link-graph';
-import { isAttributed, passageAt, saysSomething } from './passage';
+import { isAttributed, isPointer, passageAt, saysSomething } from './passage';
 
 /**
  * The sentences in which a link in the text is made, in the order they are written. Leaves out
- * bare links, and quotes that belong to another note.
+ * bare links, lines that only point elsewhere, and quotes that belong to another note.
  */
 export async function mentions(app: App, graph: LinkGraph, link: GraphLink): Promise<string[]> {
 	const file = app.vault.getFileByPath(link.source);
@@ -22,5 +22,5 @@ export async function mentions(app: App, graph: LinkGraph, link: GraphLink): Pro
 			: text.indexOf(original);
 		return start < 0 || isAttributed(text, start) ? [] : [passageAt(text, start, start + original.length)];
 	});
-	return [...new Set(found)].filter(saysSomething);
+	return [...new Set(found)].filter((passage) => saysSomething(passage) && !isPointer(passage));
 }

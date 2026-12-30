@@ -1,4 +1,16 @@
-/** Something collected: a passage, or a link made in a property. */
+/** A note, as it was called when it was collected. */
+export interface Named {
+	key: string;
+	label: string;
+}
+
+/** Two notes that are not linked, though both are linked with others. */
+export interface Gap {
+	between: [Named, Named];
+	through: Named[];
+}
+
+/** Something collected: a passage, a link made in a property, or a gap. */
 export interface Item {
 	id: string;
 	/** The note the passage is written in, or whose property holds the link. */
@@ -8,7 +20,31 @@ export interface Item {
 	text: string;
 	/** The names of the notes gone through to get here. */
 	route: string[];
+	/** Set for a gap. It has no source and no text, as nobody wrote it. */
+	gap?: Gap;
 }
+
+function readNamed(value: unknown): Named | null {
+	const { key, label } = (value ?? {}) as Partial<Named>;
+	return isText(key) && key !== '' ? { key, label: isText(label) ? label : key } : null;
+}
+
+function readGap(value: unknown): Gap | null {
+	const { between, through } = (value ?? {}) as { between?: unknown; through?: unknown };
+	const list = (v: unknown) =>
+		(Array.isArray(v) ? (v as unknown[]) : []).map(readNamed).filter((n): n is Named => n !== null);
+	const [a, b] = list(between);
+	return a && b ? { between: [a, b], through: list(through) } : null;
+}
+
+export const gapItem = (gap: Gap, route: string[]): Item => ({
+	id: gapId(gap),
+	source: '',
+	sourceLabel: '',
+	text: '',
+	route,
+	gap,
+});
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 
@@ -28,7 +64,15 @@ export class Tray {
 	load(data: unknown): void {
 		const seen = new Set<string>();
 		this.list = (Array.isArray(data) ? (data as unknown[]) : []).flatMap((value) => {
-			const { source, sourceLabel, text, route } = (value ?? {}) as Partial<Item>;
+			const { source, sourceLabel, text, route, gap: savedGap } = (value ?? {}) as Partial<Item>;
+			const way = Array.isArray(route) ? route.filter(isText) : [];
+			const gap = readGap(savedGap);
+			if (gap) {
+				const item = gapItem(gap, way);
+				if (seen.has(item.id)) return [];
+				seen.add(item.id);
+				return [item];
+			}
 			if (!isText(source) || !isText(text) || source === '' || text === '') return [];
 			const id = itemId(source, text);
 			if (seen.has(id)) return [];
@@ -39,7 +83,7 @@ export class Tray {
 					source,
 					sourceLabel: isText(sourceLabel) ? sourceLabel : source,
 					text,
-					route: Array.isArray(route) ? route.filter(isText) : [],
+					route: way,
 				},
 			];
 		});
@@ -54,6 +98,25 @@ export class Tray {
 	add(item: Omit<Item, 'id'>): void {
 		if (this.has(item.source, item.text)) return;
 		this.change([...this.list, { ...item, id: itemId(item.source, item.text) }]);
+	}
+
+	/** Adds several at once, leaving out what is there. */
+	addAll(items: Omit<Item, 'id'>[]): void {
+		const fresh = new Map(
+			items
+				.filter((item) => !this.has(item.source, item.text))
+				.map((item) => [itemId(item.source, item.text), item]),
+		);
+		if (fresh.size === 0) return;
+		this.change([...this.list, ...[...fresh].map(([id, item]) => ({ ...item, id }))]);
+	}
+
+	hasGap(gap: Gap): boolean {
+		return this.list.some((item) => item.id === gapId(gap));
+	}
+
+	addGap(gap: Gap, route: string[]): void {
+		if (!this.hasGap(gap)) this.change([...this.list, gapItem(gap, route)]);
 	}
 
 	remove(id: string): void {
@@ -75,11 +138,19 @@ export class Tray {
 	}
 
 	renamed(from: string, to: string): void {
-		if (!this.list.some((item) => item.source === from)) return;
+		const named = (n: Named): Named => (n.key === from ? { ...n, key: to } : n);
+		const inGap = ({ between, through }: Gap) =>
+			[...between, ...through].some((n) => n.key === from);
+		if (!this.list.some((item) => (item.gap ? inGap(item.gap) : item.source === from))) return;
 		this.change(
-			this.list.map((item) =>
-				item.source === from ? { ...item, source: to, id: itemId(to, item.text) } : item,
-			),
+			this.list.map((item) => {
+				if (item.gap) {
+					const [a, b] = item.gap.between;
+					const gap: Gap = { between: [named(a), named(b)], through: item.gap.through.map(named) };
+					return gapItem(gap, item.route);
+				}
+				return item.source === from ? { ...item, source: to, id: itemId(to, item.text) } : item;
+			}),
 		);
 	}
 
@@ -100,3 +171,5 @@ export class Tray {
 }
 
 export const itemId = (source: string, text: string) => JSON.stringify([source, text]);
+
+export const gapId = ({ between }: Gap) => `gap:${JSON.stringify(between.map((n) => n.key).sort())}`;

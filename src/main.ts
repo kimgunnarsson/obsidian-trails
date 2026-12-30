@@ -1,4 +1,6 @@
-import { debounce, MarkdownView, Notice, Plugin, TFile } from 'obsidian';
+import { debounce, HoverParent, HoverPopover, MarkdownView, Notice, Plugin, TFile } from 'obsidian';
+import { Pairs } from './discover';
+import { DESK_TYPE, DeskView } from './desk';
 import { API_EVENT, linkGraph } from './link-graph';
 import { ClaimModal } from './modals';
 import { coerceSettings, DEFAULT_SETTINGS, TrailsSettings, TrailsSettingTab } from './settings';
@@ -9,11 +11,16 @@ import { createNote, insertItems } from './write';
 interface SavedData {
 	settings?: unknown;
 	tray?: unknown;
+	/** Pairs of notes that are not to be suggested. */
+	dismissed?: unknown;
 }
 
-export default class TrailsPlugin extends Plugin {
+export default class TrailsPlugin extends Plugin implements HoverParent {
+	/** Set by Obsidian while a page preview is shown. */
+	hoverPopover: HoverPopover | null = null;
 	settings: TrailsSettings = { ...DEFAULT_SETTINGS };
 	readonly tray = new Tray(() => this.save());
+	readonly dismissed = new Pairs(() => this.save());
 	/** Saves soon, so that typing in the settings does not write on every key. */
 	readonly save = debounce(() => void this.saveNow(), 500, true);
 	private stopListening: (() => void) | null = null;
@@ -22,6 +29,7 @@ export default class TrailsPlugin extends Plugin {
 		await this.readData();
 		this.addSettingTab(new TrailsSettingTab(this.app, this));
 		this.registerView(VIEW_TYPE, (leaf) => new TrailsView(leaf, this));
+		this.registerView(DESK_TYPE, (leaf) => new DeskView(leaf, this));
 		this.registerHoverLinkSource(VIEW_TYPE, { display: 'Trails', defaultMod: true });
 		this.registerCommands();
 
@@ -36,7 +44,8 @@ export default class TrailsPlugin extends Plugin {
 		this.registerEvent(
 			vault.on('rename', (file, oldPath) => {
 				this.tray.renamed(oldPath, file.path);
-				for (const view of this.views()) view.renamed(oldPath, file.path);
+				this.dismissed.renamed(oldPath, file.path);
+				for (const view of [...this.views(), ...this.desks()]) view.renamed(oldPath, file.path);
 			}),
 		);
 		workspace.onLayoutReady(() => this.connect());
@@ -66,15 +75,41 @@ export default class TrailsPlugin extends Plugin {
 		}
 	}
 
-	newNote(): void {
-		const items = [...this.tray.items];
-		new ClaimModal(this.app, items.length, async (claim) => {
+	newNote(items: readonly Item[] = [...this.tray.items]): void {
+		new ClaimModal(this.app, items, async (claim) => {
 			const file = await createNote(this.app, this.settings, claim, items);
+			// The gap is answered, though the two notes are still not linked themselves.
+			for (const { gap } of items) {
+				if (gap) this.dismissed.add(gap.between[0].key, gap.between[1].key);
+			}
 			await this.app.workspace.getLeaf('tab').openFile(file);
 		}).open();
 	}
 
+	/** Opens the desk, for a note if one is given. */
+	async openDesk(key?: string): Promise<void> {
+		const { workspace } = this.app;
+		let leaf = workspace.getLeavesOfType(DESK_TYPE)[0];
+		if (!leaf) {
+			leaf = workspace.getLeaf('tab');
+			await leaf.setViewState({ type: DESK_TYPE, active: true });
+		}
+		await workspace.revealLeaf(leaf);
+		if (key !== undefined && leaf.view instanceof DeskView) leaf.view.start(key);
+	}
+
 	private registerCommands(): void {
+		this.addCommand({ id: 'open-desk', name: 'Open the desk', callback: () => void this.openDesk() });
+		this.addCommand({
+			id: 'desk-note',
+			name: 'Think about the open note at the desk',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (file && !checking) void this.openDesk(file.path);
+				return file !== null;
+			},
+		});
+		this.addRibbonIcon('book-open-text', 'Open the desk', () => void this.openDesk());
 		this.addCommand({
 			id: 'explore-note',
 			name: 'Explore the open note',
@@ -91,7 +126,7 @@ export default class TrailsPlugin extends Plugin {
 		});
 		this.addCommand({
 			id: 'insert-tray',
-			name: 'Insert the tray at the cursor',
+			name: 'Insert what you collected',
 			editorCheckCallback: (checking, _editor, view) => {
 				if (this.tray.items.length === 0 || !(view instanceof MarkdownView)) return false;
 				if (!checking) this.insert(this.tray.items);
@@ -100,7 +135,7 @@ export default class TrailsPlugin extends Plugin {
 		});
 		this.addCommand({
 			id: 'new-note',
-			name: 'New note from the tray',
+			name: 'Write a note from what you collected',
 			checkCallback: (checking) => {
 				if (this.tray.items.length === 0) return false;
 				if (!checking) this.newNote();
@@ -119,6 +154,12 @@ export default class TrailsPlugin extends Plugin {
 						.setTitle('Explore from this note')
 						.setIcon('footprints')
 						.onClick(() => void this.explore(file)),
+				);
+				menu.addItem((item) =>
+					item
+						.setTitle('Think about this at the desk')
+						.setIcon('book-open-text')
+						.onClick(() => void this.openDesk(file.path)),
 				);
 			}),
 		);
@@ -143,11 +184,12 @@ export default class TrailsPlugin extends Plugin {
 	/** Follows the Link Graph that is running now, if any. */
 	private connect(): void {
 		this.stopListening?.();
-		const refresh = () => {
-			for (const view of this.views()) view.refresh();
-		};
-		this.stopListening = linkGraph(this.app)?.onChange(refresh) ?? null;
-		refresh();
+		this.stopListening = linkGraph(this.app)?.onChange(() => this.refreshViews()) ?? null;
+		this.refreshViews();
+	}
+
+	refreshViews(): void {
+		for (const view of [...this.views(), ...this.desks()]) view.refresh();
 	}
 
 	/** A tab that has not been shown yet has a placeholder for a view. */
@@ -158,13 +200,25 @@ export default class TrailsPlugin extends Plugin {
 			.filter((view): view is TrailsView => view instanceof TrailsView);
 	}
 
+	private desks(): DeskView[] {
+		return this.app.workspace
+			.getLeavesOfType(DESK_TYPE)
+			.map((leaf) => leaf.view)
+			.filter((view): view is DeskView => view instanceof DeskView);
+	}
+
 	private async readData(): Promise<void> {
 		const data = (await this.loadData()) as SavedData | null;
 		this.settings = coerceSettings(data?.settings);
 		this.tray.load(data?.tray);
+		this.dismissed.load(data?.dismissed);
 	}
 
 	private async saveNow(): Promise<void> {
-		await this.saveData({ settings: this.settings, tray: this.tray.items });
+		await this.saveData({
+			settings: this.settings,
+			tray: this.tray.items,
+			dismissed: this.dismissed.toJSON(),
+		});
 	}
 }
